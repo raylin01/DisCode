@@ -23,7 +23,8 @@ export interface TokenInfo {
 export interface RunnerConfig {
   threadArchiveDays?: number; // 3, 7, 30, or -1 (never)
   autoSync?: boolean;
-  thinkingLevel?: 'high' | 'medium' | 'low';
+  spawnChannelIds?: string[]; // Additional Discord text channels where runner-spawned sessions may create threads
+  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | 'auto' | 'default_on';
   yoloMode?: boolean; // If true, auto-approve commands
   claudeDefaults?: Record<string, any>;
   codexDefaults?: Record<string, any>;
@@ -46,7 +47,7 @@ export interface ProjectConfig {
   geminiDefaults?: Record<string, any>;
 
   // Thinking and behavior
-  thinkingLevel?: 'high' | 'medium' | 'low';
+  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | 'auto' | 'default_on';
   model?: string;
   maxTurns?: number;
   maxThinkingTokens?: number;
@@ -98,7 +99,7 @@ export interface RunnerInfo {
     };
     projects?: Record<string, { channelId: string; lastSync?: string; dashboardMessageId?: string }>;
     // Persist session->thread mapping to prevent duplicates on restart
-    sessions?: Record<string, { threadId: string; projectPath: string; lastSync?: string; cliType?: 'claude' | 'codex' | 'gemini' }>;
+    sessions?: Record<string, { threadId: string; projectPath: string; lastSync?: string; cliType?: 'claude' | 'codex' | 'gemini'; messageCount?: number }>;
   };
 }
 
@@ -538,6 +539,9 @@ export interface SessionStartMessage extends WebSocketMessage {
     cliType: 'claude' | 'gemini' | 'codex' | 'terminal' | 'generic';
     folderPath?: string;
     plugin?: 'tmux' | 'print' | 'stream' | 'claude-sdk' | 'codex-sdk' | 'gemini-sdk';
+    channelId?: string;
+    threadId?: string;
+    options?: Record<string, any>;
   };
 }
 
@@ -611,7 +615,8 @@ export interface SpawnThreadMessage extends WebSocketMessage {
   data: {
     runnerId: string;
     folder: string;
-    cliType?: 'claude' | 'gemini' | 'auto';
+    cliType?: 'claude' | 'gemini' | 'codex' | 'auto';
     initialMessage?: string;
+    targetChannelId?: string;
   };
 }

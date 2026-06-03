@@ -50,7 +50,7 @@ function applyDefaultRunnerConfig(runner: RunnerInfo): void {
         runner.config = {
             threadArchiveDays: 3,
             autoSync: true,
-            thinkingLevel: 'low',
+            thinkingLevel: 'default_on',
             yoloMode: false,
             claudeDefaults: {},
             codexDefaults: {},
@@ -61,12 +61,74 @@ function applyDefaultRunnerConfig(runner: RunnerInfo): void {
     }
     if (runner.config.threadArchiveDays === undefined) runner.config.threadArchiveDays = 3;
     if (runner.config.autoSync === undefined) runner.config.autoSync = true;
-    if (runner.config.thinkingLevel === undefined) runner.config.thinkingLevel = 'low';
+    if (runner.config.spawnChannelIds === undefined) runner.config.spawnChannelIds = [];
+    if (runner.config.thinkingLevel === undefined) runner.config.thinkingLevel = 'default_on';
     if (runner.config.yoloMode === undefined) runner.config.yoloMode = false;
     if (runner.config.claudeDefaults === undefined) runner.config.claudeDefaults = {};
     if (runner.config.codexDefaults === undefined) runner.config.codexDefaults = {};
     if (runner.config.geminiDefaults === undefined) runner.config.geminiDefaults = {};
     if (runner.config.presets === undefined) runner.config.presets = {};
+}
+
+function applyTokenRunnerConfig(runner: RunnerInfo, tokenInfo: any): void {
+    const tokenConfig = tokenInfo?.config;
+    if (!tokenConfig || typeof tokenConfig !== 'object') return;
+    runner.config = {
+        ...(runner.config || {}),
+        ...tokenConfig,
+        claudeDefaults: {
+            ...(runner.config?.claudeDefaults || {}),
+            ...(tokenConfig.claudeDefaults || {})
+        },
+        codexDefaults: {
+            ...(runner.config?.codexDefaults || {}),
+            ...(tokenConfig.codexDefaults || {})
+        },
+        geminiDefaults: {
+            ...(runner.config?.geminiDefaults || {}),
+            ...(tokenConfig.geminiDefaults || {})
+        },
+        presets: {
+            ...(runner.config?.presets || {}),
+            ...(tokenConfig.presets || {})
+        }
+    };
+}
+
+function getRunnerSpawnChannelIds(runner: RunnerInfo): Set<string> {
+    const ids = new Set<string>();
+
+    if (runner.privateChannelId) ids.add(runner.privateChannelId);
+    if (runner.discordState?.controlChannelId) ids.add(runner.discordState.controlChannelId);
+
+    for (const project of Object.values(runner.discordState?.projects || {})) {
+        if (project?.channelId) ids.add(project.channelId);
+    }
+
+    for (const channelId of runner.config?.spawnChannelIds || []) {
+        if (typeof channelId === 'string' && channelId.trim()) {
+            ids.add(channelId.trim());
+        }
+    }
+
+    return ids;
+}
+
+function resolveSpawnTargetChannelId(runner: RunnerInfo, requestedChannelId?: unknown): string | null {
+    const fallbackChannelId = runner.privateChannelId || runner.discordState?.controlChannelId;
+    const channelId = typeof requestedChannelId === 'string' && requestedChannelId.trim()
+        ? requestedChannelId.trim()
+        : fallbackChannelId;
+
+    if (!channelId) return null;
+
+    const allowedChannelIds = getRunnerSpawnChannelIds(runner);
+    if (!allowedChannelIds.has(channelId)) {
+        console.error(`[SpawnThread] Channel ${channelId} is not enabled for runner ${runner.runnerId}. Allowed: ${Array.from(allowedChannelIds).join(', ') || 'none'}`);
+        return null;
+    }
+
+    return channelId;
 }
 
 function mergeClaudeDefaultsPreservingPermissionMode(
@@ -475,7 +537,7 @@ async function handleWebSocketMessage(ws: any, message: WebSocketMessage): Promi
                     runner.config = runner.config || {
                         threadArchiveDays: 3,
                         autoSync: true,
-                        thinkingLevel: 'low',
+                        thinkingLevel: 'default_on',
                         yoloMode: false,
                         claudeDefaults: {},
                         codexDefaults: {},
@@ -656,21 +718,22 @@ async function handleRegister(ws: any, data: any): Promise<void> {
         tokenInUse.defaultWorkspace = data.defaultWorkspace;
         tokenInUse.assistantEnabled = data.assistantEnabled ?? tokenInUse.assistantEnabled ?? true;
         if (data.claudeDefaults && typeof data.claudeDefaults === 'object') {
-            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             tokenInUse.config.claudeDefaults = mergeClaudeDefaultsPreservingPermissionMode(
                 tokenInUse.config.claudeDefaults,
                 data.claudeDefaults
             );
         }
         if (data.codexDefaults && typeof data.codexDefaults === 'object') {
-            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             tokenInUse.config.codexDefaults = { ...data.codexDefaults };
         }
         if (data.geminiDefaults && typeof data.geminiDefaults === 'object') {
-            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            tokenInUse.config = tokenInUse.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             tokenInUse.config.geminiDefaults = { ...data.geminiDefaults };
         }
         applyDefaultRunnerConfig(tokenInUse);
+        applyTokenRunnerConfig(tokenInUse, tokenInfo);
 
         const categoryManager = getCategoryManager();
         if (categoryManager) {
@@ -726,6 +789,8 @@ async function handleRegister(ws: any, data: any): Promise<void> {
                         plugin: session.plugin,
                         folderPath: session.folderPath,
                         resume: true,
+                        channelId: session.channelId,
+                        threadId: session.threadId,
                         options: startOptions
                     }
                 }));
@@ -750,21 +815,22 @@ async function handleRegister(ws: any, data: any): Promise<void> {
         // Update assistantEnabled from registration message
         existingRunner.assistantEnabled = data.assistantEnabled ?? true;
         if (data.claudeDefaults && typeof data.claudeDefaults === 'object') {
-            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             existingRunner.config.claudeDefaults = mergeClaudeDefaultsPreservingPermissionMode(
                 existingRunner.config.claudeDefaults,
                 data.claudeDefaults
             );
         }
         if (data.codexDefaults && typeof data.codexDefaults === 'object') {
-            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             existingRunner.config.codexDefaults = { ...data.codexDefaults };
         }
         if (data.geminiDefaults && typeof data.geminiDefaults === 'object') {
-            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'low', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
+            existingRunner.config = existingRunner.config || { threadArchiveDays: 3, autoSync: true, thinkingLevel: 'default_on', yoloMode: false, claudeDefaults: {}, codexDefaults: {}, geminiDefaults: {} };
             existingRunner.config.geminiDefaults = { ...data.geminiDefaults };
         }
         applyDefaultRunnerConfig(existingRunner);
+        applyTokenRunnerConfig(existingRunner, tokenInfo);
 
         const categoryManager = getCategoryManager();
         if (categoryManager) {
@@ -810,7 +876,7 @@ async function handleRegister(ws: any, data: any): Promise<void> {
             config: {
                 threadArchiveDays: 3,
                 autoSync: true,
-                thinkingLevel: 'low',
+                thinkingLevel: 'default_on',
                 yoloMode: false,
                 claudeDefaults: data.claudeDefaults && typeof data.claudeDefaults === 'object' ? { ...data.claudeDefaults } : {},
                 codexDefaults: data.codexDefaults && typeof data.codexDefaults === 'object' ? { ...data.codexDefaults } : {},
@@ -818,6 +884,7 @@ async function handleRegister(ws: any, data: any): Promise<void> {
             }
         };
         applyDefaultRunnerConfig(newRunner);
+        applyTokenRunnerConfig(newRunner, tokenInfo);
 
         const categoryManager = getCategoryManager();
         if (categoryManager) {
@@ -873,6 +940,8 @@ async function handleRegister(ws: any, data: any): Promise<void> {
                         plugin: session.plugin,
                         folderPath: session.folderPath,
                         resume: true, // Always resume for SDK sessions - runner will find CLI ID
+                        channelId: session.channelId,
+                        threadId: session.threadId,
                         options: startOptions
                     }
                 }));
@@ -2074,10 +2143,10 @@ async function handleAssistantOutput(data: any): Promise<void> {
  * Creates a new session and Discord thread
  */
 async function handleSpawnThread(ws: any, data: any): Promise<void> {
-    const { runnerId, folder, cliType, initialMessage } = data;
+    const { runnerId, folder, cliType, initialMessage, targetChannelId } = data;
 
     console.log(`[SpawnThread] Received request from runner ${runnerId}`);
-    console.log(`[SpawnThread] Folder: ${folder}, CLI: ${cliType}`);
+    console.log(`[SpawnThread] Folder: ${folder}, CLI: ${cliType}, Target channel: ${targetChannelId || 'default'}`);
 
     const runner = storage.getRunner(runnerId);
     if (!runner) {
@@ -2085,8 +2154,9 @@ async function handleSpawnThread(ws: any, data: any): Promise<void> {
         return;
     }
 
-    if (!runner.privateChannelId) {
-        console.error(`[SpawnThread] Runner has no private channel: ${runnerId}`);
+    const spawnChannelId = resolveSpawnTargetChannelId(runner, targetChannelId);
+    if (!spawnChannelId) {
+        console.error(`[SpawnThread] Runner has no valid spawn channel: ${runnerId}`);
         return;
     }
 
@@ -2102,10 +2172,9 @@ async function handleSpawnThread(ws: any, data: any): Promise<void> {
     }
 
     try {
-        // Get the private channel
-        const channel = await botState.client.channels.fetch(runner.privateChannelId);
+        const channel = await botState.client.channels.fetch(spawnChannelId);
         if (!channel || !('threads' in channel)) {
-            console.error(`[SpawnThread] Invalid channel: ${runner.privateChannelId}`);
+            console.error(`[SpawnThread] Invalid channel: ${spawnChannelId}`);
             return;
         }
 
@@ -2130,7 +2199,7 @@ async function handleSpawnThread(ws: any, data: any): Promise<void> {
         const session: Session = {
             sessionId,
             runnerId: runner.runnerId,
-            channelId: runner.privateChannelId,
+            channelId: channel.id,
             threadId: thread.id,
             createdAt: new Date().toISOString(),
             status: 'active',
@@ -2153,6 +2222,8 @@ async function handleSpawnThread(ws: any, data: any): Promise<void> {
                 plugin: 'tmux',
                 folderPath: folder,
                 create: true,
+                channelId: channel.id,
+                threadId: thread.id,
                 options: startOptions
             }
         }));

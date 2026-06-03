@@ -16,6 +16,7 @@ import { createErrorEmbed } from '../utils/embeds.js';
 import { handleSessionReview } from './buttons.js';
 import { handleTellClaudeModal } from './permission-buttons.js';
 import { permissionStateStore } from '../permissions/state-store.js';
+import { handleLiveSessionModalSubmit } from './session-dashboard.js';
 
 /**
  * Main modal submit dispatcher
@@ -63,6 +64,15 @@ export async function handleModalSubmit(interaction: any): Promise<void> {
     // Handle session settings modals
     if (customId.startsWith('session_settings_modal_submit:')) {
         await handleSessionSettingsModalSubmit(interaction, userId, customId);
+        return;
+    }
+
+    // Handle live session dashboard modals
+    if (
+        customId.startsWith('live_session_model_modal:') ||
+        customId.startsWith('live_session_thinking_tokens_modal:')
+    ) {
+        await handleLiveSessionModalSubmit(interaction, userId, customId);
         return;
     }
 }
@@ -525,6 +535,19 @@ async function handleRunnerConfigModal(interaction: any, userId: string, customI
         runner.config.geminiDefaults.allowedMcpServerNames = raw
             ? raw.split(',').map((value) => value.trim()).filter(Boolean)
             : [];
+    } else if (param === 'setSpawnChannels') {
+        const raw = interaction.fields.getTextInputValue('spawnChannelIds').trim();
+        const channelIds = raw
+            ? raw.split(',').map((value) => value.trim()).filter(Boolean)
+            : [];
+
+        const invalid = channelIds.find((value) => !/^\d{15,25}$/.test(value));
+        if (invalid) {
+            await interaction.reply({ content: `Invalid Discord channel ID: ${invalid}`, flags: 64 });
+            return;
+        }
+
+        runner.config.spawnChannelIds = Array.from(new Set(channelIds));
     } else if (param === 'savePreset') {
         const name = interaction.fields.getTextInputValue('presetName').trim();
         if (!name) {
